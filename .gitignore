@@ -86,3 +86,11 @@ lint/tmp/
 
 # Android Profiling
 *.hprof
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+companion/models/*.caffemodel
+companion/models/*.prototxt
+.kotlin/

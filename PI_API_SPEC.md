@@ -204,6 +204,20 @@ Content-Length: [size]
 ...
 ```
 
+## BLE provisioning
+
+GATT service used by the app's **Pi → Put the Pi on your WiFi → Send via BLE** (`BleProvisioner.kt`)
+and served by `companion/companion/ble.py`:
+
+| Characteristic | UUID | Access | Content |
+|---|---|---|---|
+| Service | `0000abcd-0000-1000-8000-00805f9b34fb` | — | — |
+| SSID | `0000abce-0000-1000-8000-00805f9b34fb` | read/write | UTF-8 SSID |
+| Password | `0000abcf-0000-1000-8000-00805f9b34fb` | write | UTF-8 password (never readable) |
+| Command | `0000abd0-0000-1000-8000-00805f9b34fb` | read/write/notify | write `APPLY_WIFI`, `TRACK_START`, `TRACK_STOP`; read last status |
+
+The app writes SSID, then password, then `APPLY_WIFI`; the Pi applies the credentials once.
+
 ## Error Responses
 
 All endpoints should return appropriate HTTP status codes and error details:

@@ -1,251 +1,70 @@
 package com.pixhawk.gcslab
 
+import android.Manifest
 import android.content.Intent
+import android.hardware.usb.UsbManager
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.widget.Button
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.*
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.pixhawk.gcslab.link.LinkConfig
+import com.pixhawk.gcslab.mavlink.ConnState
+import com.pixhawk.gcslab.ui.GcsRoot
+import com.pixhawk.gcslab.ui.theme.GcsTheme
 
-class MainActivity : AppCompatActivity() {
-    private lateinit var systemBridge: SystemBridge
-    private lateinit var personTrackingClient: PersonTrackingClient
-    private lateinit var btnStart: Button
-    private lateinit var btnStop: Button
-    private lateinit var btnQtInterface: Button
-    private lateinit var btnStartTracking: Button
-    private lateinit var btnStopTracking: Button
-    private lateinit var tvRateHz: TextView
-    private lateinit var tvAvgAltitude: TextView
-    private lateinit var tvAvgBattery: TextView
-    private lateinit var tvMessages: TextView
-    private lateinit var tvTrackingStatus: TextView
-    
-    private val updateHandler = Handler(Looper.getMainLooper())
-    private var updateRunnable: Runnable? = null
-    private var isRunning = false
-    
+class MainActivity : ComponentActivity() {
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-        
-        systemBridge = SystemBridge()
-        personTrackingClient = PersonTrackingClient()
-        
-        // Initialize views
-        btnStart = findViewById(R.id.btnStartTelemetry)
-        btnStop = findViewById(R.id.btnStopTelemetry)
-        btnQtInterface = findViewById(R.id.btnQtInterface)
-        btnStartTracking = findViewById(R.id.btnStartTracking)
-        btnStopTracking = findViewById(R.id.btnStopTracking)
-        tvRateHz = findViewById(R.id.tvRateHz)
-        tvAvgAltitude = findViewById(R.id.tvAvgAltitude)
-        tvAvgBattery = findViewById(R.id.tvAvgBattery)
-        tvMessages = findViewById(R.id.tvMessages)
-        tvTrackingStatus = findViewById(R.id.tvTrackingStatus)
-        
-        // Setup button listeners
-        btnStart.setOnClickListener { startTelemetry() }
-        btnStop.setOnClickListener { stopTelemetry() }
-        btnQtInterface.setOnClickListener { launchQtInterface() }
-        btnStartTracking.setOnClickListener { startPersonTracking() }
-        btnStopTracking.setOnClickListener { stopPersonTracking() }
-        
-        // Initialize the native system
-        try {
-            val result = systemBridge.initSystems(assets)
-            val json = JSONObject(result)
-            if (!json.getBoolean("ok")) {
-                tvMessages.text = "Init failed: ${json.optString("error", "Unknown error")}"
-            }
-        } catch (e: Exception) {
-            tvMessages.text = "Init exception: ${e.message}"
-        }
-    }
-    
-    private fun startTelemetry() {
-        try {
-            val result = systemBridge.startTelemetry()
-            val json = JSONObject(result)
-            
-            if (json.getBoolean("ok")) {
-                isRunning = true
-                btnStart.isEnabled = false
-                btnStop.isEnabled = true
-                startUpdating()
-                tvMessages.text = "Telemetry started successfully"
-            } else {
-                tvMessages.text = "Failed to start: ${json.optString("error", "Unknown error")}"
-            }
-        } catch (e: Exception) {
-            tvMessages.text = "Start exception: ${e.message}"
-        }
-    }
-    
-    private fun stopTelemetry() {
-        try {
-            val result = systemBridge.stopTelemetry()
-            val json = JSONObject(result)
-            
-            isRunning = false
-            btnStart.isEnabled = true
-            btnStop.isEnabled = false
-            stopUpdating()
-            
-            if (json.getBoolean("ok")) {
-                tvMessages.text = "Telemetry stopped successfully"
-            } else {
-                tvMessages.text = "Stop warning: ${json.optString("error", "Unknown error")}"
-            }
-        } catch (e: Exception) {
-            tvMessages.text = "Stop exception: ${e.message}"
-        }
-    }
-    
-    private fun startUpdating() {
-        updateRunnable = object : Runnable {
-            override fun run() {
-                if (isRunning) {
-                    updateStats()
-                    updateMessages()
-                    updateHandler.postDelayed(this, 1000) // Update every second
-                }
+        enableEdgeToEdge()
+        // A GCS must not let the screen sleep mid-flight.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Draw under the camera cutout (content is inset by the cutout padding in the UI).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
-        updateHandler.post(updateRunnable!!)
+        // Immersive full screen: system bars appear only on a swipe from the edge.
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+
+        val wanted = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) wanted += Manifest.permission.POST_NOTIFICATIONS
+        permissions.launch(wanted.toTypedArray())
+
+        handleUsbIntent(intent)
+        setContent { GcsTheme { GcsRoot() } }
     }
-    
-    private fun stopUpdating() {
-        updateRunnable?.let { updateHandler.removeCallbacks(it) }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleUsbIntent(intent)
     }
-    
-    private fun updateStats() {
-        try {
-            val result = systemBridge.getTelemetryStats()
-            val json = JSONObject(result)
-            
-            if (json.getBoolean("ok")) {
-                val rateHz = json.getDouble("rate_hz")
-                val avgAltitude = json.getDouble("avg_altitude")
-                val avgBattV = json.getDouble("avg_batt_v")
-                
-                tvRateHz.text = getString(R.string.rate_hz, rateHz)
-                tvAvgAltitude.text = getString(R.string.avg_altitude, avgAltitude)
-                tvAvgBattery.text = getString(R.string.avg_battery, avgBattV)
+
+    /** A telemetry radio or the Pixhawk was plugged in: connect to it straight away. */
+    private fun handleUsbIntent(intent: Intent?) {
+        val app = GcsApp.instance
+        // Debug builds: `adb shell am start -n com.pixhawk.gcslab/.MainActivity --es connect tcp:127.0.0.1:5760`
+        if (BuildConfig.DEBUG) intent?.getStringExtra("connect")?.split(':')?.let { p ->
+            when {
+                p.size == 3 && p[0] == "tcp" -> app.connect(LinkConfig.Tcp(p[1], p[2].toInt()))
+                p.size == 2 && p[0] == "udp" -> app.connect(LinkConfig.Udp(p[1].toInt()))
             }
-        } catch (e: Exception) {
-            // Silently handle stats update errors to avoid UI spam
+            return
         }
-    }
-    
-    private fun updateMessages() {
-        try {
-            val result = systemBridge.getTelemetryBatch(10)
-            val json = JSONObject(result)
-            
-            if (json.getBoolean("ok")) {
-                val messages = json.getJSONArray("messages")
-                val sb = StringBuilder()
-                
-                for (i in 0 until messages.length()) {
-                    val msg = messages.getJSONObject(i)
-                    val type = msg.getString("type")
-                    val seq = msg.getInt("seq")
-                    val timestamp = msg.getLong("ts_ms")
-                    
-                    val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(timestamp))
-                    sb.append("[$time] $type #$seq")
-                    
-                    when (type) {
-                        "ATTITUDE" -> {
-                            val yaw = msg.getDouble("yaw")
-                            val pitch = msg.getDouble("pitch") 
-                            val roll = msg.getDouble("roll")
-                            sb.append(" Y:%.1f P:%.1f R:%.1f".format(yaw, pitch, roll))
-                        }
-                        "GPS" -> {
-                            val lat = msg.getDouble("lat")
-                            val lon = msg.getDouble("lon")
-                            val alt = msg.getDouble("alt")
-                            sb.append(" %.6f,%.6f @%.1fm".format(lat, lon, alt))
-                        }
-                        "BATTERY" -> {
-                            val voltage = msg.getDouble("voltage")
-                            val current = msg.getDouble("current")
-                            val remaining = msg.getInt("remaining")
-                            sb.append(" %.2fV %.2fA %d%%".format(voltage, current, remaining))
-                        }
-                        "HEARTBEAT" -> {
-                            val mode = msg.getString("mode")
-                            val armed = msg.getBoolean("armed")
-                            sb.append(" $mode ${if (armed) "ARMED" else "DISARMED"}")
-                        }
-                    }
-                    sb.append("\n")
-                }
-                
-                if (sb.isNotEmpty()) {
-                    tvMessages.text = sb.toString()
-                } else {
-                    tvMessages.text = getString(R.string.no_messages)
-                }
-            }
-        } catch (e: Exception) {
-            // Silently handle message update errors
-        }
-    }
-    
-    private fun launchQtInterface() {
-        val intent = Intent(this, QtMainActivity::class.java)
-        startActivity(intent)
-    }
-    
-    private fun startPersonTracking() {
-        btnStartTracking.isEnabled = false
-        tvTrackingStatus.text = "Starting tracking..."
-        
-        personTrackingClient.startTracking { success, message ->
-            btnStartTracking.isEnabled = true
-            
-            if (success) {
-                btnStopTracking.isEnabled = true
-                tvTrackingStatus.text = "✅ $message"
-                Toast.makeText(this, "Person tracking started", Toast.LENGTH_SHORT).show()
-            } else {
-                tvTrackingStatus.text = "❌ $message"
-                Toast.makeText(this, "Failed to start tracking: $message", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-    
-    private fun stopPersonTracking() {
-        btnStopTracking.isEnabled = false
-        tvTrackingStatus.text = "Stopping tracking..."
-        
-        personTrackingClient.stopTracking { success, message ->
-            btnStopTracking.isEnabled = true
-            
-            if (success) {
-                btnStartTracking.isEnabled = true
-                tvTrackingStatus.text = "⏹️ $message"
-                Toast.makeText(this, "Person tracking stopped", Toast.LENGTH_SHORT).show()
-            } else {
-                tvTrackingStatus.text = "❌ $message"
-                Toast.makeText(this, "Failed to stop tracking: $message", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-    
-    override fun onDestroy() {
-        super.onDestroy()
-        if (isRunning) {
-            stopTelemetry()
-        }
-        personTrackingClient.cleanup()
+        if (intent?.action != UsbManager.ACTION_USB_DEVICE_ATTACHED) return
+        if (app.connection.state.value != ConnState.DISCONNECTED) return
+        val baud = (app.settings.lastLink as? LinkConfig.Usb)?.baud ?: 57600
+        app.connect(LinkConfig.Usb(null, baud))
     }
 }

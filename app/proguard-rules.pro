@@ -1,3 +1,4 @@
-# Add any ProGuard configurations here
--keep class com.pixhawk.gcslab.SystemBridge { *; }
--keep class com.pixhawk.gcslab.** { native <methods>; }
+# MAVLink messages are instantiated from MAVLinkPacket.unpack(); keep them if minify is enabled.
+-keep class com.MAVLink.** { *; }
+-keep class com.hoho.android.usbserial.** { *; }
+-dontwarn org.osmdroid.**

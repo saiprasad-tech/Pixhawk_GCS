@@ -1,160 +1,152 @@
-# Pixhawk_GCS
+# Pixhawk GCS
 
-A comprehensive Android Ground Control Station (GCS) application for Pixhawk flight controllers with native C++ telemetry backend.
+An Android ground control station for Pixhawk flight controllers running ArduPilot (and basic
+PX4). It covers the everyday Mission Planner / QGroundControl jobs from a phone or tablet, plus a
+Raspberry Pi companion for video, person-follow and WiFi setup.
 
-## Architecture Overview
+Built and tuned with the **Pixhawk 2.4.8** in mind. See
+[docs/PIXHAWK_2.4.8_PRECISION_GUIDE.md](docs/PIXHAWK_2.4.8_PRECISION_GUIDE.md) for getting
+precise, stable, high-altitude flight out of that board.
 
-This project demonstrates a fully functional Android application with:
+| Home | Flight view |
+|---|---|
+| ![Home](docs/screenshots/home.jpg) | ![Fly](docs/screenshots/fly.jpg) |
+| ![Take off](docs/screenshots/takeoff.jpg) | ![Aircraft status](docs/screenshots/status.jpg) |
 
-1. **Native C++ Telemetry Backend** - Real-time telemetry processing with thread-safe ring buffer
-2. **JNI Integration** - Seamless communication between Java/Kotlin and C++ layers  
-3. **Large Asset Management** - Offline map tiles and telemetry data archives
-4. **Multi-ABI Support** - Universal APK supporting ARM and x86 architectures
-5. **Qt Integration Stubs** - Placeholder libraries for future Qt-based components
+*Screenshots from a OnePlus 12 connected to `tools/fake_vehicle.py`.*
 
-## Project Structure
+## Design
+
+The app runs landscape-only and full-screen, in the style of consumer drone apps:
+- the map or live video fills the screen, with translucent controls along the edges
+- a status pill ("Ready to fly (GPS)", "In flight (RTK)") opens a pre-flight checklist
+- GPS, RC, link and battery indicators sit along the top
+- round flight buttons sit on the left; Take off becomes Land, or Stop motors once armed
+- the bottom shows an attitude/heading ball and an **H / D / H.S / V.S** readout
+- take off, land, return home and mission start need a slide-to-confirm; mode changes use a grid picker; a quick-settings side panel opens from the top bar
+
+All of this is an original design, not copied from any manufacturer's app.
+
+## Features
+
+| Area | What you get |
+|---|---|
+| **Links** | UDP (listen or send), TCP client, USB OTG serial (SiK radios, FTDI/CP210x/CH340/PL2303, Pixhawk USB), Bluetooth classic (HC-05/HC-06). Auto-reconnect; the link survives screen-off (foreground service); opens automatically when a radio is plugged in. |
+| **Fly** | Satellite / OpenStreetMap / topo map with drone, trail, home, pilot (phone) position, mission, fence and rally overlays. Long-press **fly here**, change altitude, brake, mission start, mini-map ⇄ companion video swap, warning banners (battery, EKF, vibration, GPS, pre-arm), flight timer, optional virtual sticks, voice callouts. |
+| **Plan** | Tap to add waypoints; drag markers; 25+ mission commands with per-parameter editing; survey-grid generator from camera specs; geofence polygons/circles (keep-in/keep-out); rally points. Upload/download/clear on the vehicle; open/save QGroundControl `.plan` and Mission Planner `.waypoints`. |
+| **Setup** | Sensor health; 6-position accel, level, gyro, baro, compass (with progress) and large-vehicle compass calibration; radio calibration; flight-mode switch editor; failsafes and geofence; motor test; **Pixhawk 2.4.8 precision tuning wizard** (board baseline, initial tune from prop size and battery, harmonic notch, AUTOTUNE, altitude controller); vibration/EKF/power health. |
+| **Params** | Full download with gap-filling on lossy links, search, verified writes, `.param` load (diff + confirm) and save. |
+| **Tools** | STATUSTEXT log, DataFlash `.bin` log download/share/erase, `.tlog` recording/share, MAVLink inspector (every message, rate, fields). |
+| **Pi companion** | Health, telemetry, MJPEG camera, person-follow start/stop/status, companion commands, WiFi provisioning over the setup hotspot or BLE. |
+
+## Repository layout
 
 ```
-app/
-├── build.gradle.kts           # Android build configuration
-├── src/main/
-    ├── AndroidManifest.xml    # App manifest with permissions
-    ├── java/com/pixhawk/gcslab/
-    │   ├── SystemBridge.kt    # JNI bridge class
-    │   └── MainActivity.kt    # Main UI with telemetry display
-    ├── res/
-    │   ├── layout/
-    │   │   └── activity_main.xml  # UI layout
-    │   └── values/
-    │       └── strings.xml    # App strings
-    ├── assets/payload/        # Large binary data files (~22 MB)
-    │   ├── map_tiles_chunk_*.bin      # Simulated offline map data
-    │   ├── telemetry_capture_*.bin    # Telemetry archive samples
-    │   └── qt_stub_resources.bin      # Qt resource placeholders
-    ├── jniLibs/              # Pre-built native libraries (~81 MB)
-    │   ├── armeabi-v7a/      # 32-bit ARM libraries
-    │   ├── arm64-v8a/        # 64-bit ARM libraries  
-    │   └── x86_64/           # 64-bit x86 libraries
-    └── cpp/                  # Native C++ source code
-        ├── SystemBridge.cpp  # JNI implementation
-        ├── telemetry/        # Real-time telemetry engine
-        ├── navigation/       # Path planning and navigation
-        ├── sensorsim/        # Sensor data simulation
-        ├── sensorfusion/     # Attitude estimation (EKF)
-        ├── geospatial/       # Earth model and magnetic declination
-        └── logparser/        # Flight log analysis
+app/          Android app (Kotlin, Jetpack Compose, osmdroid, OkHttp, usb-serial-for-android)
+  src/main/java/com/MAVLink/   MAVLink 2 classes generated by pymavlink mavgen (ardupilotmega)
+  src/main/java/com/pixhawk/gcslab/  app code — see docs/ARCHITECTURE.md
+  src/test/                   unit tests + end-to-end test against the fake vehicle
+companion/    Raspberry Pi companion service (Python): MAVLink router, REST API, camera, follow-me, WiFi/BLE
+tools/        fake_vehicle.py — ArduCopter MAVLink simulator for testing without hardware
+docs/         ARCHITECTURE.md, PIXHAWK_2.4.8_PRECISION_GUIDE.md, params/*.param
+PI_API_SPEC.md   HTTP/BLE contract between the app and the Pi
 ```
 
-## Large Assets Rationale
+## Build the app
 
-### Binary Data Files (22+ MB)
-The `app/src/main/assets/payload/` directory contains legitimate large assets:
+Requirements: Android Studio (Ladybug or newer) or JDK 17+ and Android SDK 35.
 
-- **map_tiles_chunk_*.bin** - Offline map tile caches for areas with poor connectivity
-- **telemetry_capture_*.bin** - Archived telemetry data for replay and analysis  
-- **qt_stub_resources.bin** - Resource bundle placeholder for future Qt integration
+```powershell
+.\gradlew.bat :app:assembleDebug        # → app\build\outputs\apk\debug\app-debug.apk
+.\gradlew.bat :app:testDebugUnitTest    # unit + end-to-end tests (needs Python + pymavlink for the latter)
+```
 
-These files use structured, non-compressible binary format with:
-- 256-byte headers containing metadata (GPS coordinates, timestamps, CRC32)
-- 3840-byte data blocks with pseudo-random content
-- Total compression ratio ~96% (minimal compression possible)
+The release build (`assembleRelease`) is shrunk with R8 (about 2 MB) and signed with the debug key so it
+installs directly. Use your own keystore before publishing.
 
-### Native Libraries (81+ MB)  
-The `app/src/main/jniLibs/` directory contains Qt framework stubs:
+Debug builds accept a connect shortcut for testing:
+`adb shell am start -n com.pixhawk.gcslab/.MainActivity --es connect tcp:127.0.0.1:5760`. Combine it with
+`adb reverse tcp:5760 tcp:5760` to reach a simulator running on your PC.
 
-- **6 libraries × 3 ABIs = 18 total libraries**
-- Each library ~4.5 MB with valid ELF structure
-- Includes proper architecture-specific headers (ARM32, ARM64, x86_64)
-- Contains .note sections documenting their placeholder purpose
+### Regenerating the MAVLink classes
 
-These prepare the APK for future integration with Qt framework components (GUI, networking, multimedia, QML, positioning, location services).
+```powershell
+python -m pip install pymavlink
+python -c "from pymavlink.generator import mavgen; import pymavlink, os; x=os.path.join(os.path.dirname(pymavlink.__file__),'message_definitions','v1.0','ardupilotmega.xml'); mavgen.mavgen(mavgen.Opts('mavgen_out', wire_protocol='2.0', language='Java', validate=False), [x])"
+# copy mavgen_out/* to app/src/main/java/com/MAVLink/
+```
 
-## Telemetry Engine Features
+## Try it without a drone
 
-The native C++ telemetry engine (`TelemetryEngine.cpp`) provides:
+```powershell
+python -m pip install pymavlink
+python tools\fake_vehicle.py          # TCP 5760 + UDP out to 127.0.0.1:14550
+```
 
-- **Thread-safe ring buffer** with 10,000 message capacity
-- **10 Hz simulation** of realistic flight telemetry data
-- **Multiple message types**: HEARTBEAT, ATTITUDE, GPS, BATTERY
-- **Statistics calculation** with 5-second rolling window
-- **JSON output** for seamless Java integration
+- **Emulator:** in the app, open **Link → Computer / simulator** (TCP 10.0.2.2:5760).
+- **Real phone on the same WiFi:** use **Link → TCP** with your PC's IP address and port 5760.
+  Over USB or wireless adb, run `adb reverse tcp:5760 tcp:5760` and connect to `127.0.0.1:5760`.
 
-### Simulated Data
-- Realistic flight patterns with gentle movement and noise
-- Battery drain simulation over time
-- GPS coordinate drift with altitude changes  
-- Flight mode transitions (MANUAL ↔ STABILIZE)
-- Armed/disarmed state changes
+### Real ArduPilot firmware (SITL) on Windows
 
-## Build Instructions
+ArduPilot publishes a Windows build of the real ArduCopter firmware as a simulator (the one
+Mission Planner uses). Download `ArduCopter.elf` and the `cyg*.dll` files from
+`firmware.ardupilot.org/Tools/MissionPlanner/sitl/CopterStable/`, plus `copter.parm` from the
+ArduPilot repo (`Tools/autotest/default_params/`). Then:
 
-1. **Prerequisites**:
-   - Android Studio Arctic Fox or later
-   - Android SDK with API 34
-   - NDK with CMake support
-   - Git
+```powershell
+.\ArduCopter.elf --model quad --home "-35.363261,149.165230,584,353" --speedup 1 --defaults copter.parm -w --serial0 udpclient:127.0.0.1:14599
+```
 
-2. **Clone and build**:
-   ```bash
-   git clone <repository-url>
-   cd Pixhawk_GCS
-   ./gradlew :app:assembleRelease
-   ```
+The phone connects to SERIAL1 at TCP 5762, e.g. `adb reverse tcp:5762 tcp:5762` → **Link → TCP 127.0.0.1:5762**.
+Without the `--serial0` override, SITL waits for a client on TCP 5760 and exits when that client
+disconnects.
 
-3. **Size verification**:
-   ```bash
-   ./scripts/check_sizes.sh
-   ```
+### Automated flight test (fake simulator or real firmware)
 
-## Size Targets
+`app/src/test/.../FlightFunctionsTest.kt` flies every function through the app's real code:
+- fence + rally upload and download
+- mission upload and download
+- takeoff, change altitude and speed, fly-to
+- **virtual-joystick flight in LOITER**
+- brake, AUTO mission, RTL with landing and disarm
+- motor test, flight-log list and download
 
-This project meets the following requirements:
+```powershell
+.\gradlew.bat :app:testDebugUnitTest                                   # uses tools\fake_vehicle.py
+$env:GCS_TARGET="tcp:127.0.0.1:5760"; .\gradlew.bat :app:testDebugUnitTest --tests "*FlightFunctionsTest"   # real SITL (start it with --speedup 3 and without the --serial0 override)
+```
 
-| Target | Requirement | Actual |
-|--------|-------------|---------|
-| Repository size | >20 MB | ~22+ MB |
-| Release APK size | >50 MB | 55-70 MB* |
-| Functional backend | Yes | ✅ Thread-safe telemetry |
+## Connect real hardware (Pixhawk 2.4.8)
 
-*APK size depends on compression and build configuration
+| Link | Wiring | ArduPilot params |
+|---|---|---|
+| SiK 433/915 MHz radio | Air unit → TELEM1, ground unit → phone via OTG | `SERIAL1_PROTOCOL=2`, `SERIAL1_BAUD=57` |
+| ESP8266/ESP32 WiFi bridge | TELEM2 (TX/RX/GND), separate 5 V | `SERIAL2_PROTOCOL=2`, `SERIAL2_BAUD=921` (match the bridge) |
+| HC-05 Bluetooth | TELEM2, module set to 57600 | `SERIAL2_BAUD=57` |
+| USB cable | Pixhawk micro-USB → phone OTG (bench only) | — |
+| Raspberry Pi | TELEM2 → GPIO14/15 + GND, Pi on its own 5 V BEC | `SERIAL2_PROTOCOL=2`, `SERIAL2_BAUD=921` |
 
-## Usage
+Raspberry Pi setup: see [companion/README.md](companion/README.md).
 
-1. **Install APK** on Android device or emulator
-2. **Grant permissions** if requested (INTERNET)
-3. **Tap "Start Telemetry"** to begin data simulation
-4. **Monitor statistics**: Rate (Hz), average altitude, battery voltage  
-5. **View messages**: Scrolling list of recent telemetry data
-6. **Tap "Stop Telemetry"** to halt simulation
+## Status and known gaps
 
-## Development Notes
-
-### Build Configuration
-- **Debug symbols retained** in release builds for size
-- **Resource shrinking disabled** to preserve APK size
-- **All ABIs included** for universal compatibility
-- **CMake integration** for native library compilation
-
-### Architecture Decisions
-- Ring buffer over queues for predictable memory usage
-- JSON for JNI data exchange (human-readable, debuggable)
-- Structured binary assets to simulate real-world data
-- Valid ELF libraries to pass Android loader checks
-
-### Future Integration
-The stub libraries and asset structure prepare for:
-- Qt Quick-based advanced UI components
-- Real hardware telemetry integration (MAVLink)
-- Offline map rendering with tile caches
-- Flight log replay and analysis tools
-
-## Testing
-
-- **Unit tests**: Native C++ components  
-- **Integration tests**: JNI communication
-- **UI tests**: Android instrumentation tests
-- **Performance tests**: Telemetry throughput and latency
-
-## License
-
-This project demonstrates Android native development patterns and is provided for educational purposes.
+- **Validated against the real ArduCopter 4.7.3 firmware (SITL):**
+  - the automated flight test passes, including virtual-joystick flight
+  - the app was driven by hand on a OnePlus 12: takeoff, LOITER with both sticks, RTL, fly-here,
+    status checklist, logs, and the Pi companion (live video, person-follow engaging, then
+    stopping when the pilot switches to RTL)
+- Also covered: unit tests, the end-to-end test against `tools/fake_vehicle.py`, and the
+  companion's own test suite.
+- **Not yet flown on a real Pixhawk.** Bench-test with props off first.
+- **Virtual sticks on real hardware:**
+  - ArduPilot only accepts them from the GCS whose system ID matches `SYSID_MYGCS` (default 255,
+    the app warns on a mismatch).
+  - They're ignored in GUIDED/AUTO/RTL/LAND (the app says so and offers LOITER).
+  - About 3 s after the sticks close, control returns to the RC transmitter
+    (`RC_OVERRIDE_TIME`). Always keep a real transmitter bound as backup.
+- Not implemented yet: firmware flashing (use Mission Planner/QGC), RTK/RTCM correction
+  injection from the app, parameter descriptions from ArduPilot metadata, offline map area
+  download, joystick/gamepad hardware input, multi-vehicle.
+- PX4 support is basic (heartbeat, modes, telemetry, missions, params). Setup pages are written
+  for ArduPilot.
